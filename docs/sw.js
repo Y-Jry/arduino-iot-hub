@@ -1,5 +1,5 @@
 // Service Worker：快取應用程式殼層，離線也能開啟頁面 (Web Serial 本身仍需實體連線)
-const CACHE = 'iot-sensor-hub-v2';
+const CACHE = 'iot-sensor-hub-v1';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
