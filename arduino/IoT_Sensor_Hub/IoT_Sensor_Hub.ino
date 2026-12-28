@@ -14,14 +14,10 @@
  *    1602 I2C LCD -> SDA = A4, SCL = A5, 位址 0x3F
  *
  *  【序列埠通訊協定】(以 \n 結尾的文字行)
- *    Arduino -> 網頁 :
- *      D,<ms>,<AO>,<DO>,<DHT溫度>,<DHT濕度>,<DS1>,<DS2>,<R>,<G>,<B>   感測資料 (每秒 1 筆, 無效值為 NA)
- *      S,<R>,<G>,<B>                                                  LED 目前狀態
- *      [INFO] / [WARN] / [CMD] / [BOOT] ...                           程式運作訊息
- *    網頁 -> Arduino :
- *      R1 / R0 / G1 / G0 / B1 / B0   控制紅/綠/藍 LED 開(1)/關(0)
- *      ALL0                          三顆 LED 全關
- *      ?                             查詢 LED 狀態
+ *    Arduino -> 網頁 : 每 2 秒一行 JSON (無效值為 null)
+ *      {"ldr_ao":512,"ldr_do":1,"dht_t":25.0,"dht_h":60.0,"ds1":24.5,"ds2":26.1}
+ *      另有 [INFO] / [WARN] / [CMD] / [BOOT] 開頭的除錯訊息
+ *    網頁 -> Arduino : R:1 / R:0 / G:1 / G:0 / B:1 / B:0
  * ============================================================
  */
 
@@ -45,7 +41,7 @@
 #define LCD_COLS        16      // LCD 每行 16 個字元
 #define LCD_ROWS        2       // LCD 共 2 行
 #define SERIAL_BAUD     115200  // 序列埠速率 115200
-#define SEND_INTERVAL   1000UL  // 每 1000ms 傳送一筆感測資料到序列埠
+#define SEND_INTERVAL   2000UL  // 每 2000ms 傳送一筆感測資料到序列埠
 #define DHT_INTERVAL    2000UL  // 每 2000ms 讀取一次 DHT11 (DHT11 至少間隔 1 秒)
 #define DS_INTERVAL     2000UL  // 每 2000ms 啟動一次 DS18B20 轉換
 #define DS_CONVERT_MS   800UL   // DS18B20 12 位元轉換約 750ms, 這裡等待 800ms
@@ -84,30 +80,17 @@ uint8_t cmdLen = 0;                 // 緩衝區目前已接收的字元數
 
 // ---------------------------- 輔助函式 ----------------------------
 
-// 列印浮點數；若為 NAN 則印出 NA (供網頁端辨識為無效值)
-void printVal(float v, uint8_t digits) {            // 參數: 數值、小數位數
-  if (isnan(v)) {                                   // 若數值無效
-    Serial.print(F("NA"));                          // 印出 NA
-  } else {                                          // 否則
-    Serial.print(v, digits);                        // 印出數值
-  }                                                 // 結束判斷
-}                                                   // 結束函式
+// 列印浮點數；若為 NAN 則印出 null (JSON 的無值)
+void printVal(float v) {
+  if (isnan(v)) Serial.print(F("null"));
+  else Serial.print(v, 1);
+}
 
 // 將 LED 邏輯狀態輸出到實體腳位 (共陰 LED: HIGH = 亮)
 void applyLeds() {                                  // 套用 LED 狀態
   digitalWrite(PIN_LED_R, ledR ? HIGH : LOW);       // 輸出紅色 LED
   digitalWrite(PIN_LED_G, ledG ? HIGH : LOW);       // 輸出綠色 LED
   digitalWrite(PIN_LED_B, ledB ? HIGH : LOW);       // 輸出藍色 LED
-}                                                   // 結束函式
-
-// 傳送 LED 狀態行 S,R,G,B 給網頁
-void sendLedStatus() {                              // 回報 LED 狀態
-  Serial.print(F("S,"));                            // 狀態行開頭
-  Serial.print(ledR ? 1 : 0);                       // 紅色狀態
-  Serial.print(',');                                // 逗號分隔
-  Serial.print(ledG ? 1 : 0);                       // 綠色狀態
-  Serial.print(',');                                // 逗號分隔
-  Serial.println(ledB ? 1 : 0);                     // 藍色狀態並換行
 }                                                   // 結束函式
 
 // 將文字靠左輸出到 LCD 指定行，並以空白補滿 16 字元 (避免 clear() 造成閃爍)
@@ -219,63 +202,43 @@ void updateDs18b20(unsigned long now) {             // 參數: 目前時間
   }                                                 // 結束判斷
 }                                                   // 結束函式
 
-// 傳送一筆感測資料行 D,...
-void sendData(unsigned long now) {                  // 參數: 目前時間
-  Serial.print(F("D,"));                            // 資料行開頭
-  Serial.print(now);                                // 開機後毫秒數
-  Serial.print(',');                                // 逗號分隔
-  Serial.print(ldrAO);                              // 光敏 AO
-  Serial.print(',');                                // 逗號分隔
-  Serial.print(ldrDO);                              // 光敏 DO
-  Serial.print(',');                                // 逗號分隔
-  printVal(dhtTemp, 1);                             // DHT11 溫度
-  Serial.print(',');                                // 逗號分隔
-  printVal(dhtHumi, 1);                             // DHT11 濕度
-  Serial.print(',');                                // 逗號分隔
-  printVal(ds1Temp, 2);                             // DS18B20 #1 溫度
-  Serial.print(',');                                // 逗號分隔
-  printVal(ds2Temp, 2);                             // DS18B20 #2 溫度
-  Serial.print(',');                                // 逗號分隔
-  Serial.print(ledR ? 1 : 0);                       // 紅色 LED 狀態
-  Serial.print(',');                                // 逗號分隔
-  Serial.print(ledG ? 1 : 0);                       // 綠色 LED 狀態
-  Serial.print(',');                                // 逗號分隔
-  Serial.println(ledB ? 1 : 0);                     // 藍色 LED 狀態並換行
-}                                                   // 結束函式
+// 傳送一行 JSON 感測資料
+void sendData() {
+  Serial.print(F("{\"ldr_ao\":"));
+  Serial.print(ldrAO);
+  Serial.print(F(",\"ldr_do\":"));
+  Serial.print(ldrDO);
+  Serial.print(F(",\"dht_t\":"));
+  printVal(dhtTemp);
+  Serial.print(F(",\"dht_h\":"));
+  printVal(dhtHumi);
+  Serial.print(F(",\"ds1\":"));
+  printVal(ds1Temp);
+  Serial.print(F(",\"ds2\":"));
+  printVal(ds2Temp);
+  Serial.print(F("}\n"));
+}
 
-// 設定單一顏色 LED 並回報
-void setLed(char color, bool on) {                  // 參數: 顏色字元、開關
-  if (color == 'R') ledR = on;                      // 設定紅色
-  else if (color == 'G') ledG = on;                 // 設定綠色
-  else if (color == 'B') ledB = on;                 // 設定藍色
-  applyLeds();                                      // 輸出到實體腳位
-  Serial.print(F("[CMD] LED "));                    // 運作訊息: 指令
-  Serial.print(color);                              // 顏色
-  Serial.println(on ? F(" -> ON") : F(" -> OFF"));  // 開或關
-  sendLedStatus();                                  // 立即回報最新狀態給網頁
-}                                                   // 結束函式
+// 設定單一顏色 LED
+void setLed(char color, bool on) {
+  if (color == 'R') ledR = on;
+  else if (color == 'G') ledG = on;
+  else if (color == 'B') ledB = on;
+  applyLeds();
+  Serial.print(F("[CMD] LED "));
+  Serial.print(color);
+  Serial.println(on ? F(" -> ON") : F(" -> OFF"));
+}
 
-// 解析並執行一行指令
-void handleCommand(const char *cmd) {               // 參數: 指令字串
-  if (strcmp(cmd, "R1") == 0) setLed('R', true);        // 紅燈開
-  else if (strcmp(cmd, "R0") == 0) setLed('R', false);  // 紅燈關
-  else if (strcmp(cmd, "G1") == 0) setLed('G', true);   // 綠燈開
-  else if (strcmp(cmd, "G0") == 0) setLed('G', false);  // 綠燈關
-  else if (strcmp(cmd, "B1") == 0) setLed('B', true);   // 藍燈開
-  else if (strcmp(cmd, "B0") == 0) setLed('B', false);  // 藍燈關
-  else if (strcmp(cmd, "ALL0") == 0) {              // 全部關閉
-    ledR = ledG = ledB = false;                     // 三個狀態都設為關
-    applyLeds();                                    // 輸出到實體腳位
-    Serial.println(F("[CMD] LED ALL -> OFF"));      // 運作訊息
-    sendLedStatus();                                // 回報狀態
-  } else if (strcmp(cmd, "?") == 0) {               // 查詢狀態
-    Serial.println(F("[CMD] 狀態查詢"));            // 運作訊息
-    sendLedStatus();                                // 回報狀態
-  } else {                                          // 其他未知指令
-    Serial.print(F("[WARN] 未知指令: "));           // 警告訊息
-    Serial.println(cmd);                            // 印出收到的內容
-  }                                                 // 結束判斷
-}                                                   // 結束函式
+// 解析並執行一行指令，格式為 <R|G|B>:<0|1>
+void handleCommand(const char *cmd) {
+  if (strlen(cmd) == 3 && strchr("RGB", cmd[0]) && cmd[1] == ':' && (cmd[2] == '0' || cmd[2] == '1')) {
+    setLed(cmd[0], cmd[2] == '1');
+  } else {
+    Serial.print(F("[WARN] 未知指令: "));
+    Serial.println(cmd);
+  }
+}
 
 // 非阻塞讀取序列埠, 收滿一行就執行
 void readSerialCommands() {                         // 處理序列埠輸入
@@ -355,7 +318,6 @@ void setup() {                                      // 開機只執行一次
   tSend = tDht = tDsReq = tLcdPage = tLcdDraw = now; // 所有計時器以目前時間起算
   delay(1500);                                      // 讓開機畫面停留一下 (僅 setup 內使用, 不影響 loop)
   Serial.println(F("[BOOT] 初始化完成, 開始輸出資料")); // 開機完成訊息
-  sendLedStatus();                                  // 回報初始 LED 狀態給網頁
 }                                                   // 結束 setup
 
 // ---------------------------- loop ----------------------------
@@ -374,7 +336,7 @@ void loop() {                                       // 主迴圈, 全程不使�
   if (now - tSend >= SEND_INTERVAL) {               // 到了傳送時間
     tSend = now;                                    // 更新時間戳記
     readLdr();                                      // 讀取光敏 AO / DO
-    sendData(now);                                  // 傳送資料行給網頁
+    sendData();                                      // 傳送資料行給網頁
   }                                                 // 結束判斷
 
   if (now - tLcdPage >= LCD_PAGE_MS) {              // 到了換頁時間

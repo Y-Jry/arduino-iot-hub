@@ -13,9 +13,9 @@ const state = {
   port: null, reader: null, writer: null,
   readClosed: null, writeClosed: null,
   connected: false,
+  ready: false,                // 收到第一筆 JSON 後才可控制
   ctlEnabled: false,           // 雙向控制是否啟用
-  leds: { R: null, G: null, B: null },  // 以 Arduino 回報為準，null = 未知
-  pending: { R: false, G: false, B: false },
+  leds: { R: null, G: null, B: null },  // 依已送出的指令記錄，null = 未知
   records: [],                 // {t:Date.now(), ao, dO, dhtT, dhtH, ds1, ds2}
 };
 const MAX_RECORDS = 200000;
@@ -66,13 +66,12 @@ function updateUi() {
   $('#btnClear').disabled = !hasData;
   $('#recCount').textContent = state.records.length;
 
-  const canCtl = state.connected && state.ctlEnabled;
+  const canCtl = state.connected && state.ctlEnabled && state.ready;
   $('#ctlHint').hidden = canCtl || !state.connected ? true : false;
   $$('.led-btn').forEach(btn => {
     const ch = btn.dataset.ch;
-    btn.disabled = !canCtl || state.pending[ch];
+    btn.disabled = !canCtl;
     btn.classList.toggle('on', state.leds[ch] === 1);
-    btn.classList.toggle('pending', state.pending[ch]);
     $('#st_' + ch).textContent = state.leds[ch] === null ? '—' : (state.leds[ch] ? 'ON' : 'OFF');
   });
   for (const ch of ['R', 'G', 'B']) {
@@ -95,36 +94,31 @@ function showLatest(r) {
 }
 
 // ---------- 資料解析 ----------
-const num = s => (s === 'NA' || s === '' || s === undefined) ? null : Number(s);
-
-function setLeds(r, g, b) {
-  state.leds.R = r; state.leds.G = g; state.leds.B = b;
-  state.pending = { R: false, G: false, B: false };
-}
+const num = v => typeof v === 'number' ? v : null;
 
 function handleLine(line) {
   line = line.trim();
   if (!line) return;
-  if (line.startsWith('D,')) {
-    const p = line.split(',');
-    if (p.length !== 11) { log('資料欄位數不符，已略過: ' + line); return; }
-    const rec = {
-      t: Date.now(), ao: Number(p[2]), dO: Number(p[3]),
-      dhtT: num(p[4]), dhtH: num(p[5]), ds1: num(p[6]), ds2: num(p[7]),
-    };
-    state.records.push(rec);
-    if (state.records.length > MAX_RECORDS) state.records.shift();
-    setLeds(Number(p[8]), Number(p[9]), Number(p[10]));
-    showLatest(rec);
-    updateUi();
-    if (!$('#tab2').hidden) drawChart();
-  } else if (line.startsWith('S,')) {
-    const p = line.split(',');
-    if (p.length === 4) { setLeds(Number(p[1]), Number(p[2]), Number(p[3])); updateUi(); }
-    log('<- ' + line);
-  } else {
+  if (!line.startsWith('{')) {
     log('<- ' + line);   // [BOOT] [INFO] [WARN] [CMD] 等程式運作訊息
+    return;
   }
+  let d;
+  try { d = JSON.parse(line); }
+  catch (_) { log('JSON 格式錯誤，已略過: ' + line); return; }
+  const rec = {
+    t: Date.now(), ao: num(d.ldr_ao), dO: num(d.ldr_do),
+    dhtT: num(d.dht_t), dhtH: num(d.dht_h), ds1: num(d.ds1), ds2: num(d.ds2),
+  };
+  state.records.push(rec);
+  if (state.records.length > MAX_RECORDS) state.records.shift();
+  if (!state.ready) {   // Nano 重啟後 LED 全滅
+    state.ready = true;
+    state.leds = { R: 0, G: 0, B: 0 };
+  }
+  showLatest(rec);
+  updateUi();
+  if (!$('#tab2').hidden) drawChart();
 }
 
 // ---------- Web Serial ----------
@@ -145,6 +139,7 @@ async function connect() {
     state.writer = enc.writable.getWriter();
 
     state.connected = true;
+    state.ready = false;
     state.leds = { R: null, G: null, B: null };
     updateUi();
     log('等待 Arduino 重啟（約 2 秒）…');
@@ -188,18 +183,20 @@ async function disconnect(fromLoop = false) {
   try { await state.writeClosed; } catch (_) {}
   try { if (state.port) await state.port.close(); } catch (_) {}
   state.port = state.reader = state.writer = null;
-  state.pending = { R: false, G: false, B: false };
+  state.ready = false;
   if (wasConnected) log('序列埠已關閉');
   updateUi();
 }
 
 async function sendCmd(cmd) {
-  if (!state.connected || !state.writer) return;
+  if (!state.connected || !state.writer) return false;
   try {
     await state.writer.write(cmd + '\n');
     log('-> ' + cmd);
+    return true;
   } catch (e) {
     log('傳送失敗: ' + (e && e.message ? e.message : e));
+    return false;
   }
 }
 
@@ -218,20 +215,16 @@ function toggleCtl() {
   if (!state.connected) return;
   state.ctlEnabled = !state.ctlEnabled;
   log('雙向控制：' + (state.ctlEnabled ? '已啟用' : '已停止'));
-  if (state.ctlEnabled) sendCmd('?');   // 啟用時向 Arduino 同步 LED 狀態
   updateUi();
 }
 $('#btnCtl').addEventListener('click', toggleCtl);
 $('#btnCtlQuick').addEventListener('click', toggleCtl);
 
-$$('.led-btn').forEach(btn => btn.addEventListener('click', () => {
+$$('.led-btn').forEach(btn => btn.addEventListener('click', async () => {
   const ch = btn.dataset.ch;
-  if (!state.connected || !state.ctlEnabled) return;
+  if (!state.connected || !state.ctlEnabled || !state.ready) return;
   const next = state.leds[ch] === 1 ? 0 : 1;      // 目前亮就關，其餘情況就開
-  state.pending[ch] = true;
-  updateUi();
-  sendCmd(ch + next);
-  setTimeout(() => { if (state.pending[ch]) { state.pending[ch] = false; log(`${ch} 未收到 Arduino 回報`); updateUi(); } }, 3000);
+  if (await sendCmd(`${ch}:${next}`)) { state.leds[ch] = next; updateUi(); }
 }));
 
 // ---------- CSV ----------
