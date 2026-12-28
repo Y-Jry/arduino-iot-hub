@@ -253,12 +253,12 @@ $('#btnClear').addEventListener('click', () => {
 
 // ---------- 趨勢圖 ----------
 const METRICS = {
-  ao:   { label: '光敏 AO',        unit: '',   key: 'ao',   color: '#1f6feb', dec: 0, fixed: null },
-  do:   { label: '光敏 DO',        unit: '',   key: 'dO',   color: '#8250df', dec: 0, fixed: [0, 1] },
-  dhtT: { label: 'DHT 溫度',       unit: '°C', key: 'dhtT', color: '#e5372b', dec: 1, fixed: null },
-  dhtH: { label: 'DHT 濕度',       unit: '%',  key: 'dhtH', color: '#0969da', dec: 1, fixed: null },
-  ds1:  { label: 'DS18B20 #1',     unit: '°C', key: 'ds1',  color: '#d4720a', dec: 2, fixed: null },
-  ds2:  { label: 'DS18B20 #2',     unit: '°C', key: 'ds2',  color: '#1a7f37', dec: 2, fixed: null },
+  ao:   { label: '光敏 AO',        unit: '',   key: 'ao',   color: '#5d2a1a', dec: 0, fixed: null },
+  do:   { label: '光敏 DO',        unit: '',   key: 'dO',   color: '#17191c', dec: 0, fixed: [0, 1] },
+  dhtT: { label: 'DHT 溫度',       unit: '°C', key: 'dhtT', color: '#5d2a1a', dec: 1, fixed: null },
+  dhtH: { label: 'DHT 濕度',       unit: '%',  key: 'dhtH', color: '#17191c', dec: 1, fixed: null },
+  ds1:  { label: 'DS18B20 #1',     unit: '°C', key: 'ds1',  color: '#d9936c', dec: 2, fixed: null },
+  ds2:  { label: 'DS18B20 #2',     unit: '°C', key: 'ds2',  color: '#a3a6af', dec: 2, fixed: null },
 };
 const VIEWS = {
   ao: ['ao'], do: ['do'], dhtT: ['dhtT'], dhtH: ['dhtH'], ds1: ['ds1'], ds2: ['ds2'],
