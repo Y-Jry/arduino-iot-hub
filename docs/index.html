@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>IoT Sensor Hub</title>
+<meta name="theme-color" content="#1f6feb">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <h1>IoT Sensor Hub</h1>
+  <div class="status-wrap">
+    <span id="badgeConn" class="badge off">未連線</span>
+    <span id="badgeCtl" class="badge off">雙向控制：停止</span>
+  </div>
+</header>
+
+<div id="unsupported" class="warn" hidden>
+  此瀏覽器不支援 Web Serial。請使用桌面版 Chrome 或 Edge (89 以上)，並以 HTTPS 或 localhost 開啟本頁。
+</div>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" class="tab active" data-tab="tab1" aria-selected="true">連線與資料</button>
+  <button role="tab" class="tab" data-tab="tab2" aria-selected="false">趨勢圖</button>
+  <button role="tab" class="tab" data-tab="tab3" aria-selected="false">LED 控制</button>
+</nav>
+
+<main>
+
+  <!-- ========== 分頁 1：連線與資料 ========== -->
+  <section id="tab1" class="panel active" role="tabpanel">
+    <div class="card">
+      <h2>序列埠連線</h2>
+      <div class="row">
+        <label for="baud">速率</label>
+        <select id="baud">
+          <option>9600</option><option>19200</option><option>38400</option>
+          <option>57600</option><option selected>115200</option><option>230400</option>
+        </select>
+        <button id="btnConnect" class="btn primary">連線</button>
+        <button id="btnDisconnect" class="btn" disabled>中斷連線</button>
+      </div>
+      <p class="hint">連線時 Nano 會自動重啟，約 2 秒後開始出資料。請先關閉 Arduino IDE 的序列埠監控窗。</p>
+    </div>
+
+    <div class="card">
+      <h2>雙向控制</h2>
+      <div class="row">
+        <button id="btnCtl" class="btn">啟用雙向控制</button>
+        <span id="ctlText" class="muted">目前：停止（僅接收資料，無法控制 LED）</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>即時數值</h2>
+      <div class="grid-values">
+        <div class="val"><span class="k">光敏 AO</span><span class="v" id="v_ao">—</span></div>
+        <div class="val"><span class="k">光敏 DO</span><span class="v" id="v_do">—</span></div>
+        <div class="val"><span class="k">DHT 溫度 °C</span><span class="v" id="v_dhtT">—</span></div>
+        <div class="val"><span class="k">DHT 濕度 %</span><span class="v" id="v_dhtH">—</span></div>
+        <div class="val"><span class="k">DS1 溫度 °C</span><span class="v" id="v_ds1">—</span></div>
+        <div class="val"><span class="k">DS2 溫度 °C</span><span class="v" id="v_ds2">—</span></div>
+      </div>
+      <div class="row">
+        <button id="btnCsv" class="btn primary" disabled>下載 CSV</button>
+        <span class="muted">已記錄 <b id="recCount">0</b> 筆</span>
+        <button id="btnClear" class="btn" disabled>清除資料</button>
+      </div>
+      <p class="hint">資料只存在於本頁記憶體，關閉或重新整理前請先下載 CSV。</p>
+    </div>
+
+    <div class="card">
+      <h2>連線訊息</h2>
+      <pre class="log" data-log></pre>
+    </div>
+  </section>
+
+  <!-- ========== 分頁 2：趨勢圖 ========== -->
+  <section id="tab2" class="panel" role="tabpanel" hidden>
+    <div class="card">
+      <div class="row wrap">
+        <label for="selMetric">感測資料</label>
+        <select id="selMetric">
+          <option value="ao">光敏 AO</option>
+          <option value="do">光敏 DO</option>
+          <option value="dhtT">DHT 溫度</option>
+          <option value="dhtH">DHT 濕度</option>
+          <option value="ds1">DS18B20 #1 溫度</option>
+          <option value="ds2">DS18B20 #2 溫度</option>
+          <option value="temps">三組溫度比較</option>
+        </select>
+        <label for="selWindow">時間範圍</label>
+        <select id="selWindow">
+          <option value="10">10 分鐘</option>
+          <option value="20">20 分鐘</option>
+          <option value="30">30 分鐘</option>
+          <option value="40">40 分鐘</option>
+          <option value="50">50 分鐘</option>
+          <option value="60">60 分鐘</option>
+        </select>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="chart"></canvas>
+        <div id="tip" class="tip" hidden></div>
+      </div>
+      <div id="legend" class="legend"></div>
+    </div>
+    <div class="card">
+      <h2>連線訊息</h2>
+      <pre class="log" data-log></pre>
+    </div>
+  </section>
+
+  <!-- ========== 分頁 3：LED 控制 ========== -->
+  <section id="tab3" class="panel" role="tabpanel" hidden>
+    <div class="card">
+      <h2>RGB LED</h2>
+      <p id="ctlHint" class="warn-inline" hidden>雙向控制已停止，請先到「連線與資料」啟用，或按
+        <button id="btnCtlQuick" class="btn small">啟用雙向控制</button></p>
+      <div class="led-grid">
+        <button class="led-btn" data-ch="R" disabled>
+          <span class="dot r"></span><span class="name">紅 R</span><span class="pin">D9</span><span class="state" id="st_R">—</span>
+        </button>
+        <button class="led-btn" data-ch="G" disabled>
+          <span class="dot g"></span><span class="name">綠 G</span><span class="pin">D10</span><span class="state" id="st_G">—</span>
+        </button>
+        <button class="led-btn" data-ch="B" disabled>
+          <span class="dot b"></span><span class="name">藍 B</span><span class="pin">D11</span><span class="state" id="st_B">—</span>
+        </button>
+      </div>
+      <p class="hint">狀態以 Arduino 回報為準（按下後等待回報才更新）。</p>
+    </div>
+    <div class="card">
+      <h2>腳位即時狀態</h2>
+      <table class="pins">
+        <thead><tr><th>顏色</th><th>腳位</th><th>電位</th><th>LED</th></tr></thead>
+        <tbody>
+          <tr><td>紅 R</td><td>D9</td><td id="lv_R">—</td><td id="lp_R">—</td></tr>
+          <tr><td>綠 G</td><td>D10</td><td id="lv_G">—</td><td id="lp_G">—</td></tr>
+          <tr><td>藍 B</td><td>D11</td><td id="lv_B">—</td><td id="lp_B">—</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>連線訊息</h2>
+      <pre class="log" data-log></pre>
+    </div>
+  </section>
+
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
